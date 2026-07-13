@@ -1,0 +1,103 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <link name="base_link">
+        <visual>
+            <geometry>
+                <cylinder radius="0.24" length="0.03" />
+            </geometry>
+            <origin xyz="0 0 0.015" rpy="0 0 0" />
+            <material name="grey" />
+        </visual>
+        <collision>
+            <geometry>
+                <cylinder radius="0.24" length="0.03" />
+            </geometry>
+            <origin xyz="0 0 0.015" rpy="0 0 0" />
+        </collision>
+    </link>
+
+    <link name="shoulder_link">
+        <visual>
+            <geometry>
+                <box size="0.03 0.03 0.1" />
+            </geometry>
+            <origin xyz="0.08 0 0.05" rpy="0 0 0" />
+            <material name="blue" />
+        </visual>
+        <collision>
+            <geometry>
+                <box size="0.03 0.03 0.1" />
+            </geometry>
+            <origin xyz="0.08 0 0.05" rpy="0 0 0" />
+        </collision>
+    </link>
+
+    <joint name="joint1" type="revolute">
+        <parent link="base_link" />
+        <child link="shoulder_link" />
+        <origin xyz="0 0 0.03" rpy="0 0 0" />
+        <axis xyz="0 0 1" />
+        <limit lower="-${deg90}" upper="${deg90}" effort="100" velocity="100" />
+    </joint>
+
+
+    <link name="linear_rail_link">
+        <visual>
+            <geometry>
+                <box size="0.05 0.05 0.05 " />
+            </geometry>
+            <origin xyz="0 0 0" rpy="0 0 0" />
+            <material name="grey" />
+        </visual>
+        <collision>
+            <geometry>
+                <box size="0.05 0.05 0.05 " />
+            </geometry>
+            <origin xyz="0 0 0" rpy="0 0 0" />
+        </collision>
+    </link>
+
+    <joint name="joint2" type="revolute">
+        <parent link="shoulder_link" />
+        <child link="linear_rail_link" />
+        <origin xyz="0.08 0 0.1" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-${deg70}" upper="${deg70}" effort="100" velocity="100" />
+    </joint>
+
+
+    <link name="carriage_link">
+        <visual>
+            <geometry>
+                <box size="1.02 0.03 0.12 " />
+            </geometry>
+            <origin xyz="-0.2 0 0" rpy="0 0 0" />
+            <material name="blue" />
+        </visual>
+        <collision>
+            <geometry>
+                <box size="1.02 0.03 0.12 " />
+            </geometry>
+            <origin xyz="-0.2 0 0" rpy="0 0 0" />
+        </collision>
+    </link>
+
+    <joint name="joint3" type="prismatic">
+        <parent link="linear_rail_link" />
+        <child link="carriage_link" />
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <axis xyz="1 0 0" />
+        <limit lower="-0.3" upper="0.7" effort="100" velocity="100" />
+    </joint>
+
+    <link name="tool_link"/>
+
+    <joint name="carriage_tool_joint" type="fixed">
+        <parent link="carriage_link" />
+        <child link="tool_link" />
+        <origin xyz="0.3 0 0" rpy="${deg90} 0 ${deg90}" />
+        <axis xyz="0 0 0" />
+    </joint>
+
+</robot>

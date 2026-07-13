@@ -1,0 +1,23 @@
+moveit_setup_assistant_config:
+  urdf:
+    package: nautilus_robotic_arm_description
+    relative_path: urdf/nautilus_robotic_arm.urdf.xacro
+  srdf:
+    relative_path: config/nautilus_robotic_arm.srdf
+  package_settings:
+    author_name: todo
+    author_email: todo@todo.com
+    generated_timestamp: 1783349882
+  control_xacro:
+    command:
+      - position
+    state:
+      - position
+  modified_urdf:
+    xacros:
+      - control_xacro
+  control_xacro:
+    command:
+      - position
+    state:
+      - position
