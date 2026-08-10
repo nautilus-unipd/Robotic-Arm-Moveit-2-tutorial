@@ -61,6 +61,25 @@ However, only the main top-level file (`robot.urdf.xacro`) needs to declare the 
 </robot>
 ```
 
+## Critical Engineering Note: DH vs URDF Is Not a 1:1 Translation
+
+If your robot is designed from a Denavit-Hartenberg (DH) table, do **not** try to copy DH rows directly into URDF `<origin>` and `<axis>` values as a literal one-to-one mapping.
+
+Why this matters:
+
+* In DH, the variable transform (joint rotation/translation) is defined inside a specific chained convention.
+* In URDF, each joint defines a parent-to-child fixed transform (`<origin>`) plus a local motion axis (`<axis>`) applied at runtime.
+* Treating them as equivalent without reconstructing real link frames usually creates offset errors, wrong joint axes, and a broken kinematic chain.
+
+Recommended workflow (industry practice):
+
+1. Use DH as a **design reference**, not as direct XML values.
+2. Build URDF from the **physical assembly frames** (where each real joint axis is, and where each child link frame is mounted).
+3. Verify every joint axis orientation in RViz with TF enabled.
+4. Let ROS/MoveIt parse the resulting URDF tree; do not write custom IK only to "convert" DH to URDF.
+
+In short: URDF must describe the robot **as built**. Once the geometry and joint frames are correct, the ROS kinematics stack can work on the correct tree automatically.
+
 ## Common Properties
 
 This file defines reusable elements such as material colors or mathematical constants (like radians) to avoid duplicating values across your files:
@@ -106,11 +125,56 @@ A standard link includes two primary geometry tags:
 * **`<visual>`**: Controls how the robot appears in visualization software like RViz (handles geometry shapes, CAD meshes, and materials).
 * **`<collision>`**: Defines the simplified physical boundaries used by physics engines and MoveIt 2 to calculate contact and prevent self-collisions.
 
+For real simulation and hardware-oriented workflows, a link should also include:
+
+* **`<inertial>`**: Defines mass, center of mass, and inertia tensor. Without this block, the model is only suitable for basic visualization and can fail in physics-based tools and dynamic computations.
+
 Within these blocks, you will find the following core properties:
 
 * **`<geometry>`**: Defines the shape of the component. In the example above, a standard URDF `<cylinder>` is used, but this can also reference custom CAD meshes.
 * **`<origin>`**: Sets the spatial offset (`xyz`) and rotational orientation (`rpy` for Roll-Pitch-Yaw) of the geometry relative to the link's origin. This must be adjusted carefully based on where your link geometry lies in reference to its parent joint.
 * **`<material>`**: Assigns a visual color or texture (which can be referenced from your `common_properties.xacro` file).
+
+### Inertial Is Mandatory Beyond Visualization
+
+If you plan to use Gazebo (or any physics-based simulator), model-based control, or dynamic calculations, every moving link must have realistic inertial properties.
+
+At minimum, define:
+
+* total mass
+* center of mass pose
+* inertia tensor components (`ixx`, `iyy`, `izz`, `ixy`, `ixz`, `iyz`)
+
+Example:
+
+```xml
+<link name="shoulder_link">
+    <visual>
+        <geometry>
+            <box size="0.03 0.03 0.1" />
+        </geometry>
+        <origin xyz="0.08 0 0.05" rpy="0 0 0" />
+        <material name="blue" />
+    </visual>
+
+    <collision>
+        <geometry>
+            <box size="0.03 0.03 0.1" />
+        </geometry>
+        <origin xyz="0.08 0 0.05" rpy="0 0 0" />
+    </collision>
+
+    <inertial>
+        <origin xyz="0.08 0 0.05" rpy="0 0 0" />
+        <mass value="0.45" />
+        <inertia ixx="0.0005" ixy="0.0" ixz="0.0"
+                 iyy="0.0007" iyz="0.0"
+                 izz="0.0006" />
+    </inertial>
+</link>
+```
+
+> ⚠️ **Important:** Placeholder values are acceptable only for early tests. Before deployment, replace them with values from CAD, measurements, or manufacturer data.
 
 > **Tip:** The collision geometry is often slightly larger than the visual mesh to accommodate physical imperfections. For simplicity, this guide keeps them identical.
 
@@ -138,7 +202,7 @@ To define a joint, we need a second link to connect to. For this example, we wil
 </link>
 ```
 
->  **Crucial Coordinate Note:** > It will become clearer once we visualize the robot, but notice how the geometry of the `shoulder_link` is shifted (`xyz="0.08 0 0.05"`). 
+> **Crucial Coordinate Note:** It will become clearer once we visualize the robot, but notice how the geometry of the `shoulder_link` is shifted (`xyz="0.08 0 0.05"`).
 > This is because a link's geometry origin is evaluated relative to its **parent joint**, not the previous link. Since our joint will be placed right at the top center of the base cylinder, the shoulder's box geometry is positioned directly with respect to that joint frame. Keep this chaining behavior in mind as you stack components.
 
 
@@ -190,6 +254,8 @@ To verify your URDF configuration, we will visualize the robot inside **RViz** (
 
 >**RViz vs. Gazebo:**
 > RViz is a visualizer, not a physics simulator like Gazebo. It shows exactly what the robot *thinks* it is doing based on joint frames and transforms, rather than simulating physical forces like gravity or collisions.
+>
+>This also means a model can look correct in RViz while still being unusable in physics simulation if inertial data is missing or unrealistic.
 
 To prepare the launch file, create a file named `display.launch.xml` inside your package's `launch/` directory:
 
