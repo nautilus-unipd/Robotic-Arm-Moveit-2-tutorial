@@ -61,6 +61,8 @@ However, only the main top-level file (`robot.urdf.xacro`) needs to declare the 
 </robot>
 ```
 
+> ⚠️ **Strict Standard:** URDF and ROS 2 strictly mandate the International System of Units (SI). All length values (`xyz`, `length`, `radius`) must be in meters. All mass values must be in kilograms. Angles must be in radians. Passing 13 centimeters as `0.13` is correct; passing it as `13` will generate a robot the size of a building and crash the physics engine.
+
 ## Critical Engineering Note: DH vs URDF Is Not a 1:1 Translation
 
 If your robot is designed from a Denavit-Hartenberg (DH) table, do **not** try to copy DH rows directly into URDF `<origin>` and `<axis>` values as a literal one-to-one mapping.
@@ -248,85 +250,86 @@ Now it is time to connect your main robot description file to your common proper
 ```
 > 💡 **Note:** Connecting the separate components together (like mounting the gripper to the end of the arm) is slightly more involved. To keep things clean, we will handle those final structural connections later, once we have verified that the individual files compile and load correctly.
 
-## Launch File and RViz
+## Launch Files: Python vs XML
 
-To verify your URDF configuration, we will visualize the robot inside **RViz** (ROS Visualization).
+While ROS 2 supports XML and YAML launch files, Python is the industry standard. XML launch files often fail to parse XACRO outputs correctly, triggering `yaml.safe_load()` errors, and they lack the flexibility required for conditional logic such as loading different parameters for simulated hardware versus real hardware.
+
+Create your launch file as `display.launch.py` inside the `launch/` directory:
+
+```python
+import os
+from launch import LaunchDescription
+from launch.substitutions import Command
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+from ament_index_python.packages import get_package_share_directory
+
+def generate_launch_description():
+    pkg_path = get_package_share_directory('your_robot_description')
+    xacro_file = os.path.join(pkg_path, 'urdf', 'robot.urdf.xacro')
+    rviz_config_file = os.path.join(pkg_path, 'rviz', 'urdf_config.rviz')
+
+    # ParameterValue with value_type=str forces ROS 2 to treat the XML output as a raw string,
+    # avoiding YAML parsing crashes caused by XACRO comments.
+    robot_description = ParameterValue(Command(['xacro ', xacro_file]), value_type=str)
+
+    rviz_args = ['-d', rviz_config_file] if os.path.exists(rviz_config_file) else []
+
+    return LaunchDescription([
+        Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            parameters=[{'robot_description': robot_description}]
+        ),
+        Node(
+            package='joint_state_publisher_gui',
+            executable='joint_state_publisher_gui'
+        ),
+        Node(
+            package='rviz2',
+            executable='rviz2',
+            arguments=rviz_args,
+            output='screen'
+        )
+    ])
+```
+
+### Build Workflow and Dependencies
+
+Before launching, you must declare runtime dependencies in your `package.xml`. If you omit these, the package will fail to execute when deployed to a new environment such as an embedded board.
+
+Add the following inside your `package.xml`:
+
+```xml
+<exec_depend>joint_state_publisher_gui</exec_depend>
+<exec_depend>robot_state_publisher</exec_depend>
+<exec_depend>xacro</exec_depend>
+<exec_depend>rviz2</exec_depend>
+```
+
+When building URDF packages, always use the `--symlink-install` flag. This creates symbolic links to your XACRO and Python launch files in the install directory. You will be able to tweak physical dimensions in your URDF and instantly see the changes by restarting the launch file, without running `colcon build` every time.
+
+```bash
+cd ~/your_ws
+colcon build --packages-select your_robot_description --symlink-install
+source install/setup.bash
+ros2 launch your_robot_description display.launch.py
+```
+
+## Visual Kinematic Validation in RViz
+
+RViz starts blank. Follow this exact sequence to validate your kinematic chain:
+
+1. Global Options: Set Fixed Frame to `base_link`.
+2. Add Robot Mesh: Click Add -> RobotModel. Change the Description Topic to `/robot_description`.
+3. Add Axis Frames: Click Add -> TF. Disable Show Names to clear visual clutter.
+4. Validation: Use the `joint_state_publisher_gui` sliders to move the joints. Verify that the visual meshes do not detach from each other and the TF axes (Red=X, Green=Y, Blue=Z) rotate and translate exactly as intended by your mechanical design.
+5. Save State: Go to File -> Save Config As and save to `your_robot_description/rviz/urdf_config.rviz`. Your launch file will auto-load this configuration on the next run.
 
 >**RViz vs. Gazebo:**
 > RViz is a visualizer, not a physics simulator like Gazebo. It shows exactly what the robot *thinks* it is doing based on joint frames and transforms, rather than simulating physical forces like gravity or collisions.
 >
 >This also means a model can look correct in RViz while still being unusable in physics simulation if inertial data is missing or unrealistic.
-
-To prepare the launch file, create a file named `display.launch.xml` inside your package's `launch/` directory:
-
-```xml
-<launch>
-    <let name="urdf_path"
-        value="$(find-pkg-share your_robot_description)/urdf/robot.urdf.xacro" />
-
-    <node pkg="robot_state_publisher" exec="robot_state_publisher">
-        <param name="robot_description"
-            value="$(command 'xacro $(var urdf_path)')" />
-    </node>
-
-    <node pkg="joint_state_publisher_gui" exec="joint_state_publisher_gui" />
-
-    <node pkg="rviz2" exec="rviz2" output="screen"/>
-</launch>
-```
-
-Here is what each component in the launch file does:
-
-* **`<let name="urdf_path" ... />`**: A convenience variable that stores the absolute path to your main XACRO file. Make sure to replace `your_robot_description` and `robot.urdf.xacro` with your actual package name and top-level file name.
-* **`robot_state_publisher`**: This node parses your XACRO file into a raw URDF string, reads the current joint positions, and constantly calculates and broadcasts the 3D coordinate transforms (`/tf`) for every link in the robot tree.
-* **`joint_state_publisher_gui`**: Spawns a small window with interactive sliders for every non-fixed joint. Moving a slider simulates physical joint movement, publishing joint position data (`/joint_states`) that other nodes can read.
-* **`rviz2`**: Launches the ROS 2 visualization environment so you can view your robot's structural geometry, axes, and motion updates in real time.
-
-Once your files are configured correctly, build your workspace and execute the following command to spin up RViz:
-
-```bash
-ros2 launch your_robot_description display.launch.xml
-```
-
-### Configuring RViz
-
-When RViz opens for the first time, the display grid will likely be blank and show errors. Follow these steps to configure your visualization:
-
-1. **Set the Fixed Frame**: On the left panel under **Displays**, locate the **Global Options** section. Change the **Fixed Frame** field from `map` to `base_link`. The status errors should immediately clear out.
-
-2. **Add the Robot Model**: Click the **Add** button at the bottom left of the panel. In the popup window, expand `rviz_default_plugins`, select **RobotModel**, and click **OK**. You will now see a new `RobotModel` entry appear in your Displays list.
-
-3. **Set the Description Topic**: Expand the newly added **RobotModel** dropdown section in the Displays panel. Locate the **Description Topic** field and change it to `/robot_description`. Your robot's 3D model will now render perfectly in the center of the grid.
-
-4. **Add the Coordinate Frames (TF)**: Click the **Add** button at the bottom left again. Under `rviz_default_plugins`, select **TF** and click **OK**. This will display the coordinate axes for each link and joint, allowing you to see exactly how your robot's frame tree is structured and moving.
-
-By default, RViz only renders your robot's visual meshes. If you want to inspect your collision geometry instead:
-
-1. Expand the **RobotModel** dropdown in the left panel.
-2. Check the **Collision Enabled** box.
-3. Uncheck the **Visual Enabled** box.
-
-### Saving Your RViz Configuration
-
-To avoid manually reconfiguring these panels every time you launch the visualization, you should save your setup:
-
-1. In RViz, go to **File** > **Save Config As**.
-2. Save the configuration file inside your `your_robot_description` package under the directory named `rviz/` (e.g., `rviz/urdf_config.rviz`).
-
-Once saved, you can update your `display.launch.xml` file to automatically load this configuration on startup.
-
-To do this, add a new variable near the top of your `display.launch.xml` file to track down your saved `.rviz` file:
-
-```xml
-<let name="rviz_config_path"
-    value="$(find-pkg-share your_robot_description)/rviz/urdf_config.rviz" />
-```
-
-Finally, update your `rviz2` node declaration near the bottom of the launch file to include the `-d` argument. This tells RViz to load your custom setup automatically on startup:
-
-```xml
-<node pkg="rviz2" exec="rviz2" output="screen" args="-d $(var rviz_config_path)" />
-```
 
 ## Linking Multiple Robot Components Together
 
